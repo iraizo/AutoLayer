@@ -55,6 +55,26 @@ function compat.InChatLockdown()
 	return false
 end
 
+-- Forever can reject addon-originated chat lines while ordinary channel messages still go through.
+-- A secret result cannot be compared safely; treat it as restricted so the chat-box fallback runs
+-- instead of silently attempting a send that the client would block.
+function compat.OutgoingAddonChatRestricted()
+	if not compat.isForever then
+		return false
+	end
+	if not (C_ChatInfo and C_ChatInfo.AreOutgoingAddonChatMessagesRestricted) then
+		return false
+	end
+	local ok, restricted = pcall(C_ChatInfo.AreOutgoingAddonChatMessagesRestricted)
+	if not ok then
+		return false
+	end
+	if issecretvalue and issecretvalue(restricted) then
+		return true
+	end
+	return restricted == true
+end
+
 -- Era defines SetDesaturation natively; Forever does not, but AceGUI's checkbox calls it.
 if compat.isForever and not SetDesaturation then
 	function SetDesaturation(texture, desaturated)

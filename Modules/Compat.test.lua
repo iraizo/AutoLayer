@@ -122,6 +122,49 @@ test("InChatLockdown is always false off Forever, even if the API reports true",
 		assert(c.InChatLockdown() == false, v)
 	end
 end)
+test("OutgoingAddonChatRestricted is always false off Forever, even if the API reports true", function()
+	for _, v in ipairs({11508, 20506, 120001}) do
+		local c = load_compat({GetBuildInfo = build(v),
+			C_ChatInfo = {AreOutgoingAddonChatMessagesRestricted = function() return true end}})
+		assert(c.OutgoingAddonChatRestricted() == false, v)
+	end
+end)
+test("OutgoingAddonChatRestricted is true on Forever when the API returns true", function()
+	local c = load_compat({GetBuildInfo = build(16001),
+		C_ChatInfo = {AreOutgoingAddonChatMessagesRestricted = function() return true end}})
+	assert(c.OutgoingAddonChatRestricted() == true)
+end)
+test("OutgoingAddonChatRestricted is false on Forever when the API returns false or a non-boolean", function()
+	for _, value in ipairs({false, 1, "true"}) do
+		local c = load_compat({GetBuildInfo = build(16001),
+			C_ChatInfo = {AreOutgoingAddonChatMessagesRestricted = function() return value end}})
+		assert(c.OutgoingAddonChatRestricted() == false, tostring(value))
+	end
+end)
+test("OutgoingAddonChatRestricted is false on Forever when the API is missing", function()
+	assert(load_compat({GetBuildInfo = build(16001)}).OutgoingAddonChatRestricted() == false)
+	assert(load_compat({GetBuildInfo = build(16001), C_ChatInfo = {}}).OutgoingAddonChatRestricted() == false)
+end)
+test("OutgoingAddonChatRestricted is false when the API errors", function()
+	local c = load_compat({GetBuildInfo = build(16001),
+		C_ChatInfo = {AreOutgoingAddonChatMessagesRestricted = function() error("boom") end}})
+	assert(c.OutgoingAddonChatRestricted() == false)
+end)
+test("OutgoingAddonChatRestricted is true when the result is secret", function()
+	-- A secret value cannot be compared, so the safer answer is restricted. The sentinel is not
+	-- equal to true, so this fails if the issecretvalue guard is ever removed.
+	local secret = {}
+	local c = load_compat({GetBuildInfo = build(16001),
+		C_ChatInfo = {AreOutgoingAddonChatMessagesRestricted = function() return secret end},
+		issecretvalue = function(value) return value == secret end})
+	assert(c.OutgoingAddonChatRestricted() == true)
+end)
+test("OutgoingAddonChatRestricted still reads a plain result when issecretvalue exists", function()
+	local c = load_compat({GetBuildInfo = build(16001),
+		C_ChatInfo = {AreOutgoingAddonChatMessagesRestricted = function() return true end},
+		issecretvalue = function() return false end})
+	assert(c.OutgoingAddonChatRestricted() == true)
+end)
 
 print(string.format("compat_test: %d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

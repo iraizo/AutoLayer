@@ -2,16 +2,47 @@
 ## Title: AutoLayer
 ## Notes: Automatically invites players who want to switch layers
 ## Author: raizo
-## Version: 1.9.16
+## Version: 1.10.0
 ## SavedVariables: AutoLayerDB
 
 Modules\Compat.lua
 embeds.xml
-Modules\Libs\AutoLayerUtil.lua
+Modules\Libs\AutoLayerUtil\Init.lua
+Modules\Libs\AutoLayerUtil\Text.lua
+Modules\Libs\AutoLayerUtil\Matching.lua
+Modules\Libs\AutoLayerUtil\Nwb.lua
+Modules\Libs\AutoLayerUtil\Maps.lua
+Modules\Libs\AutoLayerUtil\Protocol.lua
+Modules\Libs\AutoLayerUtil\Identity.lua
+Modules\Libs\AutoLayerUtil\Directory.lua
 AutoLayer.lua
+Modules\Core\Sounds.lua
+Modules\Core\MapSegments.lua
+Modules\Core\BccProtocol.lua
+Modules\Core\SystemMessaging.lua
+Modules\Core\Status.lua
 Modules\Options\AutoLayerOptions.lua
+Modules\Options\General.lua
+Modules\Options\Messaging.lua
+Modules\Options\SoundBehavior.lua
+Modules\Options\Loot.lua
 Modules\Options\AutoLayerOptionsDefaults.lua
 Modules\Migration.lua
 Modules\Configuration.lua
-Modules\Layering.lua
-Modules\Hopping.lua
+Modules\LayerIdentity.lua
+Modules\LayerDirectory.lua
+Modules\Layering\State.lua
+Modules\Layering\NWB.lua
+Modules\Layering\Channels.lua
+Modules\Layering\HostPause.lua
+Modules\Layering\Notices.lua
+Modules\Layering\Tracking.lua
+Modules\Layering\Kick.lua
+Modules\Layering\Invites.lua
+Modules\Layering\Requests.lua
+Modules\Layering\SystemMessages.lua
+Modules\Layering\GroupJoined.lua
+Modules\Hopping\State.lua
+Modules\Hopping\Manual.lua
+Modules\Hopping\Request.lua
+Modules\Hopping\GUI.lua

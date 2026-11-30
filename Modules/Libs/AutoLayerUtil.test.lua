@@ -1,8 +1,19 @@
 -- Run from the repo root: lua5.1 Modules/Libs/AutoLayerUtil.test.lua
 
-local chunk = assert(loadfile("Modules/Libs/AutoLayerUtil.lua"))
 local addonTable = {}
-chunk("AutoLayer", addonTable)
+for _, name in ipairs({
+	"Init.lua",
+	"Text.lua",
+	"Matching.lua",
+	"Nwb.lua",
+	"Maps.lua",
+	"Protocol.lua",
+	"Identity.lua",
+	"Directory.lua",
+}) do
+	local chunk = assert(loadfile("Modules/Libs/AutoLayerUtil/" .. name))
+	chunk("AutoLayer", addonTable)
+end
 local util = addonTable.util
 
 local passed, failed = 0, 0
@@ -317,6 +328,345 @@ test("Forever group action only leaves correlated wrong-zone groups", function()
 	assert(action({playerZone = 1440, leaderZone = 1440}) == "warn")
 	assert(action({playerZone = 1440, leaderZone = 1440, warningsEnabled = false}) == "none")
 	assert(action({forever = false}) == "none")
+end)
+
+test("LayerSwap route tag strips zone, avoid, rules and position", function()
+	local body, meta = util.ParseLayerSwapRouteTag("inv layer <LS 1431 not 7088-2 r3 48.2,42.5>")
+	assert(body == "inv layer", "body: " .. tostring(body))
+	assert(not body:find("%d"), "body must not contain digits")
+	assert(type(meta) == "table", "metadata must be a table")
+	assert(meta.zoneID == 1431, "zoneID: " .. tostring(meta.zoneID))
+end)
+
+test("LayerSwap route tag with no content strips and returns empty metadata", function()
+	local body, meta = util.ParseLayerSwapRouteTag("<LS>")
+	assert(body == "", "body: " .. tostring(body))
+	assert(type(meta) == "table", "metadata must be a table")
+	assert(meta.zoneID == nil, "zoneID must be nil")
+end)
+
+test("LayerSwap route tag leaves untagged messages byte-identical", function()
+	local message = "inv layer 1431 not 7088-2"
+	local body, meta = util.ParseLayerSwapRouteTag(message)
+	assert(body == message, "body: " .. tostring(body))
+	assert(meta == nil, "metadata must be nil")
+	local nilBody, nilMeta = util.ParseLayerSwapRouteTag(nil)
+	assert(nilBody == nil and nilMeta == nil, "nil message")
+	local numberBody, numberMeta = util.ParseLayerSwapRouteTag(42)
+	assert(numberBody == 42 and numberMeta == nil, "non-string message")
+end)
+
+test("LayerSwap route tag leaves an <ALZ...> header untouched", function()
+	local body, meta = util.ParseLayerSwapRouteTag("<ALZAAAA> inv layer <LS 1431>")
+	assert(body == "<ALZAAAA> inv layer", "body: " .. tostring(body))
+	assert(meta.zoneID == 1431, "zoneID: " .. tostring(meta.zoneID))
+	local plainBody, plainMeta = util.ParseLayerSwapRouteTag("<ALZAAAA> inv layer 1431")
+	assert(plainBody == "<ALZAAAA> inv layer 1431", "header-only body: " .. tostring(plainBody))
+	assert(plainMeta == nil, "header-only metadata: " .. tostring(plainMeta))
+end)
+
+test("LayerSwap route tag with no zone strips without metadata", function()
+	local body, meta = util.ParseLayerSwapRouteTag("inv <LS want 7088-2>")
+	assert(body == "inv", "body: " .. tostring(body))
+	assert(meta.zoneID == nil, "zoneID: " .. tostring(meta.zoneID))
+end)
+
+test("LayerSwap route tag is removed before zone headers are parsed", function()
+	local body, meta = util.ParseLayerSwapRouteTag("<LS 1431> <ALZAAAA> inv layer")
+	assert(body == "<ALZAAAA> inv layer", "body: " .. tostring(body))
+	assert(meta.zoneID == 1431, "zoneID: " .. tostring(meta.zoneID))
+end)
+
+test("LayerSwap route tag removes only the tag and keeps surrounding words", function()
+	local body, meta = util.ParseLayerSwapRouteTag("inv layer <LS 1431> please")
+	assert(body == "inv layer please", "body: " .. tostring(body))
+	assert(meta.zoneID == 1431, "zoneID: " .. tostring(meta.zoneID))
+	local leadingBody = util.ParseLayerSwapRouteTag("<LS 1431> inv layer")
+	assert(leadingBody == "inv layer", "leading body: " .. tostring(leadingBody))
+end)
+
+test("LayerSwap route tag removes only the first duplicate tag", function()
+	local body, meta = util.ParseLayerSwapRouteTag("inv layer <LS 1431> then <LS 1440>")
+	assert(body == "inv layer then <LS 1440>", "body: " .. tostring(body))
+	assert(meta.zoneID == 1431, "zoneID: " .. tostring(meta.zoneID))
+end)
+
+test("the first readable creature pins the layer sample until a reset", function()
+	local decision = util.GetLayerIdentityDecision
+	assert(decision({id = "1085744"}) == "set-provisional")
+	assert(decision({id = "1085744", currentId = "1085744"}) == "stay")
+	assert(decision({id = "14834636", currentId = "1085744"}) == "wait")
+	assert(decision({id = "14834636", currentId = "1085744", matching = 5}) == "wait")
+	assert(decision({id = nil}) == "wait")
+	assert(decision(nil) == "wait")
+end)
+
+test("only a shard transfer after the invite proves a layer change", function()
+	assert(util.DidLayerChange(100, 101) == true)
+	assert(util.DidLayerChange(100, 99) == false)
+	assert(util.DidLayerChange(100, nil) == false)
+	assert(util.DidLayerChange(nil, 101) == false)
+end)
+
+test("shared observed unit ids show the same layer environment", function()
+	assert(util.SharesObservedLayerId({ids = {["1085744"] = true}}, {ids = {["1085744"] = true}}) == true)
+	assert(util.SharesObservedLayerId({ids = {["a"] = true, ["b"] = true}}, {ids = {["b"] = true}}) == true)
+	assert(util.SharesObservedLayerId({ids = {["1085744"] = true}}, {ids = {["14834636"] = true}}) == false)
+	assert(util.SharesObservedLayerId({ids = {}}, {ids = {}}) == false)
+	assert(util.SharesObservedLayerId({}, {}) == false)
+	assert(util.SharesObservedLayerId(nil, {ids = {}}) == false)
+end)
+
+test("creature GUID parses the raw layer id from component 5", function()
+	local id, server, zoneUID = util.ParseCreatureLayerID("Creature-0-6843-0-8-12345-67890")
+	assert(id == "8", "id: " .. tostring(id))
+	assert(server == "6843", "server: " .. tostring(server))
+	assert(zoneUID == "8", "zoneUID: " .. tostring(zoneUID))
+end)
+
+test("hexadecimal spawn ids from the live Forever client parse", function()
+	local id, server, zoneUID = util.ParseCreatureLayerID("Creature-0-6868-0-11-1778-93B8CB1C46")
+	assert(id == "11", "id: " .. tostring(id))
+	assert(server == "6868", "server: " .. tostring(server))
+	assert(zoneUID == "11", "zoneUID: " .. tostring(zoneUID))
+	assert(util.ParseCreatureLayerID("Creature-0-6868-0-11-1766-FA3C5CE9C0") ~= nil, "hex spawn")
+	assert(util.ParseCreatureLayerID("Vehicle-0-6868-0-11-1773-DDDB613D94") ~= nil, "vehicle hex spawn")
+	local trailing = util.ParseCreatureLayerID("Creature-0-6868-0-11-1778-C72FD60DF5-123-456")
+	assert(trailing == "11", "trailing fields: " .. tostring(trailing))
+	assert(util.ParseCreatureLayerID("Creature-0-6868-0-11-1778-93B8CB1C46x") == nil, "trailing garbage after spawn")
+end)
+
+test("same raw layer on different backend servers shares one id", function()
+	local grunt = util.ParseCreatureLayerID("Creature-0-57138-1-1085744-3296-3D35DCD8D0")
+	local emissary = util.ParseCreatureLayerID("Creature-0-54986-1-1085744-15188-32C106A314")
+	assert(grunt == "1085744", "grunt id: " .. tostring(grunt))
+	assert(emissary == "1085744", "emissary id: " .. tostring(emissary))
+end)
+
+test("vehicle GUID parses the raw layer id from component 5", function()
+	local id, server, zoneUID = util.ParseCreatureLayerID("Vehicle-0-6843-0-8-12345-67890")
+	assert(id == "8", "id: " .. tostring(id))
+	assert(server == "6843", "server: " .. tostring(server))
+	assert(zoneUID == "8", "zoneUID: " .. tostring(zoneUID))
+end)
+
+test("a zero layer id is rejected", function()
+	assert(util.ParseCreatureLayerID("Creature-0-6843-0-0-12345-67890") == nil)
+	assert(util.ParseCreatureLayerID("Vehicle-0-6843-0-0-12345-67890") == nil)
+end)
+
+test("player and pet GUIDs are rejected", function()
+	assert(util.ParseCreatureLayerID("Player-0-6843-0-8-12345-67890") == nil, "player")
+	assert(util.ParseCreatureLayerID("Pet-0-6843-0-8-12345-67890") == nil, "pet")
+	assert(util.ParseCreatureLayerID("CreatureX-0-6843-0-8-12345-67890") == nil, "other kind")
+end)
+
+test("GUID with a nonzero type field is rejected", function()
+	assert(util.ParseCreatureLayerID("Creature-1-6843-0-8-12345-67890") == nil)
+	assert(util.ParseCreatureLayerID("Vehicle-1-6843-0-8-12345-67890") == nil)
+end)
+
+test("truncated or malformed GUIDs are rejected", function()
+	assert(util.ParseCreatureLayerID("Creature-0-6843-0-8-12345") == nil, "missing spawn")
+	assert(util.ParseCreatureLayerID("Creature-0-6843-0-8-") == nil, "empty fields")
+	assert(util.ParseCreatureLayerID("Creature-0-6843-0-8-12345-67890x") == nil, "trailing garbage")
+	assert(util.ParseCreatureLayerID("Creature-0-a-b-c-d-e") == nil, "non-numeric fields")
+	assert(util.ParseCreatureLayerID("") == nil, "empty string")
+end)
+
+test("nil and non-string GUIDs are rejected", function()
+	assert(util.ParseCreatureLayerID(nil) == nil, "nil")
+	assert(util.ParseCreatureLayerID(0) == nil, "number")
+	assert(util.ParseCreatureLayerID({}) == nil, "table")
+	assert(util.ParseCreatureLayerID(false) == nil, "boolean")
+end)
+
+test("extra trailing GUID fields still parse the same layer id", function()
+	local id, server, zoneUID = util.ParseCreatureLayerID("Creature-0-6843-0-8-12345-67890-123-456")
+	assert(id == "8", "id: " .. tostring(id))
+	assert(server == "6843", "server: " .. tostring(server))
+	assert(zoneUID == "8", "zoneUID: " .. tostring(zoneUID))
+end)
+
+test("parsed server and zone values are strings, not numbers", function()
+	local _, server, zoneUID = util.ParseCreatureLayerID("Creature-0-6843-0-8-12345-67890")
+	assert(type(server) == "string", "server type: " .. type(server))
+	assert(type(zoneUID) == "string", "zoneUID type: " .. type(zoneUID))
+end)
+
+test("player GUID server component is parsed", function()
+	assert(util.ParsePlayerServer("Player-6843-0000000000") == "6843")
+	assert(util.ParsePlayerServer("Player-123-ABCDEF") == "123")
+	assert(util.ParsePlayerServer("Creature-0-6843-0-8-12345-67890") == nil, "creature")
+	assert(util.ParsePlayerServer("Player-6843") == nil, "truncated")
+	assert(util.ParsePlayerServer("Player--6843") == nil, "empty server")
+	assert(util.ParsePlayerServer(nil) == nil, "nil")
+	assert(util.ParsePlayerServer(42) == nil, "number")
+end)
+
+test("layer tokens parse, dedupe and sort numerically", function()
+	assertLayers(util.ParseLayerTokens("inv layer 30,4,100"), {"4", "30", "100"})
+	assertLayers(util.ParseLayerTokens("layer 5,5,5"), {"5"})
+	assertLayers(util.ParseLayerTokens("layer 0,00,000,7"), {"7"})
+	assertLayers(util.ParseLayerTokens(""), {})
+	assertLayers(util.ParseLayerTokens(nil), {})
+end)
+
+test("thirteen-digit runs are not layer tokens", function()
+	assertLayers(util.ParseLayerTokens("layer 1234567890123,42"), {"42"})
+end)
+
+test("layer token parsing caps a request at twenty tokens", function()
+	local parts = {}
+	for i = 25, 1, -1 do
+		parts[#parts + 1] = tostring(i)
+	end
+	local tokens = util.ParseLayerTokens("inv layer " .. table.concat(parts, ","))
+	assert(#tokens == 20, "token count: " .. #tokens)
+	assert(tokens[1] == "6", "first: " .. tostring(tokens[1]))
+	assert(tokens[20] == "25", "last: " .. tostring(tokens[20]))
+end)
+
+test("known layer values are positive numbers or decimal strings", function()
+	assert(util.IsKnownLayer(3))
+	assert(util.IsKnownLayer("3"))
+	assert(util.IsKnownLayer("1085744"))
+	assert(not util.IsKnownLayer(nil))
+	assert(not util.IsKnownLayer(false))
+	assert(not util.IsKnownLayer(0))
+	assert(not util.IsKnownLayer("0"))
+	assert(not util.IsKnownLayer(""))
+	assert(not util.IsKnownLayer("12a"))
+	assert(not util.IsKnownLayer(" 3"))
+end)
+
+test("same layer tokens bridge NWB numbers and raw strings", function()
+	assert(util.SameLayerToken(3, "3"))
+	assert(util.SameLayerToken("1085744", "1085744"))
+	assert(not util.SameLayerToken("1085744", "1085745"))
+	assert(not util.SameLayerToken(nil, nil))
+	assert(not util.SameLayerToken(0, "0"))
+	assert(not util.SameLayerToken("03", 3), "raw tokens keep their exact spelling")
+end)
+
+test("layer token list membership is exact", function()
+	assert(util.LayerTokenInList("33", {"4", "33"}))
+	assert(not util.LayerTokenInList("3", {"33"}))
+	assert(not util.LayerTokenInList(nil, {"3"}))
+	assert(not util.LayerTokenInList("3", nil))
+end)
+
+test("layer keys sort numerically with mixed value types", function()
+	local numeric = {10, 2, 33}
+	util.SortLayerKeys(numeric)
+	assertLayers(numeric, {2, 10, 33})
+
+	local strings = {"100", "9", "20"}
+	util.SortLayerKeys(strings)
+	assertLayers(strings, {"9", "20", "100"})
+
+	local mixed = {"33", 4, "100", 20}
+	util.SortLayerKeys(mixed)
+	assertLayers(mixed, {4, 20, "33", "100"})
+end)
+
+test("directory message round trip", function()
+	local payload = util.BuildLayerDirectoryMessage(1420, "6843", "1085744", true)
+	assert(payload == "ALID1|1420|6843|1085744|1", tostring(payload))
+	local parsed = assert(util.ParseLayerDirectoryMessage(payload))
+	assert(parsed.zoneID == 1420)
+	assert(parsed.server == "6843")
+	assert(parsed.layerKey == "1085744")
+	assert(parsed.canInvite == true)
+
+	local noServer = util.BuildLayerDirectoryMessage(1420, nil, "42", false)
+	assert(noServer == "ALID1|1420|0|42|0", tostring(noServer))
+	local parsedNoServer = assert(util.ParseLayerDirectoryMessage(noServer))
+	assert(parsedNoServer.server == "0")
+	assert(parsedNoServer.canInvite == false)
+	assert(util.ParseLayerDirectoryMessage("ALID1|456975|0|1|1") ~= nil, "maximum zone")
+end)
+
+test("directory messages reject malformed fields", function()
+	assert(util.BuildLayerDirectoryMessage(nil, "1", "2", true) == nil, "nil zone")
+	assert(util.BuildLayerDirectoryMessage(0, "1", "2", true) == nil, "zero zone")
+	assert(util.BuildLayerDirectoryMessage(456976, "1", "2", true) == nil, "zone too large")
+	assert(util.BuildLayerDirectoryMessage(1420.5, "1", "2", true) == nil, "fractional zone")
+	assert(util.BuildLayerDirectoryMessage(1420, "1x", "2", true) == nil, "non-numeric server")
+	assert(util.BuildLayerDirectoryMessage(1420, "1234567890123", "2", true) == nil, "13-digit server")
+	assert(util.BuildLayerDirectoryMessage(1420, "1", "0", true) == nil, "zero key")
+	assert(util.BuildLayerDirectoryMessage(1420, "1", "1234567890123", true) == nil, "13-digit key")
+
+	assert(util.ParseLayerDirectoryMessage("ALID1|1420|6843|1085744") == nil, "missing field")
+	assert(util.ParseLayerDirectoryMessage("ALID1|1420|6843|1085744|1|2") == nil, "extra field")
+	assert(util.ParseLayerDirectoryMessage("ALID1|1420|6843|1085744|2") == nil, "bad invite flag")
+	assert(util.ParseLayerDirectoryMessage("ALID1|0|6843|1085744|1") == nil, "zero zone")
+	assert(util.ParseLayerDirectoryMessage("ALID1|456976|6843|1085744|1") == nil, "zone too large")
+	assert(util.ParseLayerDirectoryMessage("ALID1|1420|6843|0|1") == nil, "zero key")
+	assert(util.ParseLayerDirectoryMessage("ALID1|1420|6843|1234567890123|1") == nil, "13-digit key")
+	assert(util.ParseLayerDirectoryMessage("ALID1|1420|abc|1085744|1") == nil, "non-numeric server")
+	assert(util.ParseLayerDirectoryMessage("ALID1|1420|1234567890123|1085744|1") == nil, "13-digit server")
+	assert(util.ParseLayerDirectoryMessage(nil) == nil, "nil")
+end)
+
+test("directory merges replace a sender in place", function()
+	local entries = {}
+	util.MergeLayerDirectoryEntry(entries, "Ann", {layerKey = "1", lastSeen = 10}, 10)
+	util.MergeLayerDirectoryEntry(entries, "Ann", {layerKey = "2", lastSeen = 20}, 10)
+	local count = 0
+	for _ in pairs(entries) do
+		count = count + 1
+	end
+	assert(count == 1, "count: " .. count)
+	assert(entries.Ann.layerKey == "2")
+end)
+
+test("directory eviction drops the oldest entry", function()
+	local entries = {}
+	util.MergeLayerDirectoryEntry(entries, "old", {layerKey = "1", lastSeen = 1}, 2)
+	util.MergeLayerDirectoryEntry(entries, "new", {layerKey = "2", lastSeen = 2}, 2)
+	util.MergeLayerDirectoryEntry(entries, "newest", {layerKey = "3", lastSeen = 3}, 2)
+	assert(entries.old == nil, "old entry must be evicted")
+	assert(entries.new.layerKey == "2")
+	assert(entries.newest.layerKey == "3")
+
+	util.MergeLayerDirectoryEntry(entries, "untimed", {layerKey = "4"}, 2)
+	assert(entries.untimed == nil, "nil timestamp counts as oldest")
+end)
+
+test("pruning drops stale and untimestamped entries", function()
+	local entries = {
+		fresh = {lastSeen = 90},
+		stale = {lastSeen = 20},
+		unknown = {lastSeen = "x"},
+	}
+	local removed = util.PruneLayerDirectory(entries, 100, 75)
+	assert(removed == 2, "removed: " .. removed)
+	assert(entries.fresh ~= nil, "fresh entry kept")
+	assert(entries.stale == nil, "stale entry removed")
+	assert(entries.unknown == nil, "untimestamped entry removed")
+	assert(util.PruneLayerDirectory({edge = {lastSeen = 25}}, 100, 75) == 0, "ttl boundary kept")
+end)
+
+test("directory collection filters by host, zone and freshness", function()
+	local entries = {
+		host = {zoneID = 1420, server = "6843", layerKey = "1085744", canInvite = true, lastSeen = 95},
+		duplicateHost = {zoneID = 1420, server = "6843", layerKey = "1085744", canInvite = true, lastSeen = 95},
+		observer = {zoneID = 1420, server = "6843", layerKey = "222", canInvite = false, lastSeen = 95},
+		otherZone = {zoneID = 1519, server = "6843", layerKey = "333", canInvite = true, lastSeen = 95},
+		stale = {zoneID = 1420, server = "6843", layerKey = "444", canInvite = true, lastSeen = 10},
+		foreign = {zoneID = 1420, server = "9999", layerKey = "555", canInvite = true, lastSeen = 95},
+		unknownServer = {zoneID = 1420, server = "0", layerKey = "666", canInvite = true, lastSeen = 95},
+	}
+	local base = {zoneID = 1420, server = "6843", ownKey = "42", now = 100, ttl = 75}
+
+	assertLayers(util.CollectLayerKeys(entries, base), {"42", "666", "1085744"})
+
+	local withObservers = {zoneID = 1420, server = "6843", ownKey = "42", now = 100, ttl = 75, hostOnly = false}
+	assertLayers(util.CollectLayerKeys(entries, withObservers), {"42", "222", "666", "1085744"})
+
+	assertLayers(util.CollectLayerKeys({}, {zoneID = 1420, ownKey = "7", now = 100, ttl = 75}), {"7"})
+	assertLayers(util.CollectLayerKeys(nil, {zoneID = 1420, now = 100}), {})
 end)
 
 print(string.format("autolayer_util_test: %d passed, %d failed", passed, failed))
