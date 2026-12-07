@@ -71,6 +71,7 @@ function AutoLayer:SlashCommandStatus()
 	local primaryChannel = self:GetPrimaryLayerChannel() or "layer"
 
 	self:Print("Status:")
+	self:Print("Version: " .. tostring(addonTable.version))
 	self:Print("State: " .. enabledState)
 	self:Print("Current layer: " .. self:GetCurrentLayerDisplay())
 	local identityLines = self.GetLayerIdentityStatusLines and self:GetLayerIdentityStatusLines()

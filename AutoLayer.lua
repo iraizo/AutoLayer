@@ -9,7 +9,7 @@ addonTable.flavor = isBurningCrusade and "bcc" or "classic"
 -- on current builds), so Forever intentionally falls into flavor == "classic" (segment protocol).
 -- Do not add a third flavor.
 
-local ADDON_VERSION_FALLBACK = "1.10.0"
+local ADDON_VERSION_FALLBACK = "1.10.1"
 local addonVersion = GetAddOnMetadata(addonName, "Version") or ADDON_VERSION_FALLBACK
 addonTable.version = addonVersion
 addonTable.versionFallback = ADDON_VERSION_FALLBACK
