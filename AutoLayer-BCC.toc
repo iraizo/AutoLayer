@@ -2,7 +2,7 @@
 ## Title: AutoLayer
 ## Notes: Automatically invites players who want to switch layers
 ## Author: raizo
-## Version: 1.10.1
+## Version: 1.10.2
 ## SavedVariables: AutoLayerDB
 
 Modules\Compat.lua
